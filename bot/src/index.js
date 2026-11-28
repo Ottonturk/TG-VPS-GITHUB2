@@ -1,14 +1,30 @@
-import { Bot } from 'grammy';
+import { Bot, session } from 'grammy';
 import { backendClient } from './backendClient.js';
+import {
+  airlinesSubmenuKeyboard,
+  airportsSubmenuKeyboard,
+  backToMainKeyboard,
+  cancelKeyboard,
+  flightsSubmenuKeyboard,
+  mainMenuKeyboard,
+  nearbySubmenuKeyboard,
+  ticketsKeyboard
+} from './keyboards.js';
+import {
+  sendAirline,
+  sendAirportFull,
+  sendAirportLight,
+  sendFlightSummary,
+  sendFlightTrack,
+  sendLiveByBounds,
+  sendLiveByFlight,
+  sendLiveCount,
+  sendUsageReport
+} from './handlers.js';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
 
-function formatApiError(err, notFoundText) {
-  if (err.status === 404) return notFoundText;
-  if (err.status === 402) return 'Исчерпан лимит кредитов Flightradar24 API.';
-  if (err.status === 400) return `Некорректный параметр запроса: ${err.details || err.message}`;
-  return `Ошибка API (${err.status || 500}): ${err.message}`;
-}
+const MAIN_MENU_TEXT = '✈️ Радар рейсов Flightradar24\nВыберите нужный раздел в меню ниже:';
 
 if (!token || token === 'your_token_here') {
   console.log('TELEGRAM_BOT_TOKEN not set. Bot running in standby mode.');
@@ -16,148 +32,293 @@ if (!token || token === 'your_token_here') {
 } else {
   const bot = new Bot(token);
 
-  const helpText = [
-    'Доступные команды Flightradar24:',
-    '/airport <IATA/ICAO> — краткая инфо об аэропорте (напр. /airport ESSA)',
-    '/airport_full <IATA/ICAO> — подробная инфо об аэропорте (напр. /airport_full WAW)',
-    '/airline <ICAO> — инфо об авиакомпании (напр. /airline AFL)',
-    '/live <номер_рейса> — позиция рейса в воздухе (напр. /live AF1463)',
-    '/count <north,south,west,east> — кол-во бортов в зоне (напр. /count 50.68,46.21,14.42,22.24)',
-    '/flight <номер_рейса> — сводка по рейсу (напр. /flight EK184)',
-    '/track <fr24_id> — трек полёта по ID (напр. /track 34242a02)',
-    '/usage — расход кредитов API за 24 часа'
-  ].join('\n');
+  // Подключаем сессии для пошаговых диалогов
+  bot.use(
+    session({
+      initial: () => ({ step: 'IDLE' })
+    })
+  );
 
+  // Регистрируем постоянную кнопку "≡ Меню" слева от поля ввода
+  bot.api
+    .setMyCommands([
+      { command: 'start', description: 'Главное меню' },
+      { command: 'help', description: 'Справка по командам' },
+      { command: 'usage', description: 'Расход кредитов API' }
+    ])
+    .catch((err) => console.error('Failed to set bot commands:', err));
+
+  // --- Слэш-команды (сохранён весь прежний функционал) ---
   bot.command('start', async (ctx) => {
+    ctx.session.step = 'IDLE';
     try {
       const health = await backendClient.getHealth();
       await ctx.reply(
-        `Бот на связи!\nСтатус бэкенда: ${health.status}\nТокен FR24 настроен: ${health.fr24Configured ? 'да' : 'нет'}\n\n${helpText}`
+        `Бот на связи! (Backend: ${health.status} | FR24: ${health.fr24Configured ? 'да' : 'нет'})\n\n${MAIN_MENU_TEXT}`,
+        { reply_markup: mainMenuKeyboard }
       );
     } catch {
-      await ctx.reply('Бот работает, но бэкенд пока недоступен.');
+      await ctx.reply(`Бот работает, но бэкенд пока недоступен.\n\n${MAIN_MENU_TEXT}`, {
+        reply_markup: mainMenuKeyboard
+      });
     }
   });
 
   bot.command('help', async (ctx) => {
-    await ctx.reply(helpText);
+    ctx.session.step = 'IDLE';
+    await ctx.reply(
+      'Используйте интерактивные кнопки в /start или быстрые команды:\n' +
+        '/airport ESSA — краткая инфо об аэропорте\n' +
+        '/airport_full OMDB — подробная инфо об аэропорте\n' +
+        '/airline AFL — инфо об авиакомпании\n' +
+        '/flight EK184 — сводка по рейсу\n' +
+        '/live AF1463 — позиция рейса в воздухе\n' +
+        '/count 50.682,46.218,14.422,22.243 — кол-во бортов в зоне\n' +
+        '/track 34242a02 — трек полёта по ID\n' +
+        '/usage — расход кредитов API',
+      { reply_markup: mainMenuKeyboard }
+    );
   });
 
   bot.command('airport', async (ctx) => {
     const code = ctx.match?.trim();
     if (!code) return ctx.reply('Укажите код аэропорта, например: /airport ESSA');
-    try {
-      const a = await backendClient.getAirport(code);
-      await ctx.reply(`Аэропорт: ${a.name}\nIATA: ${a.iata || '—'} | ICAO: ${a.icao || '—'}`);
-    } catch (err) {
-      await ctx.reply(formatApiError(err, `Аэропорт «${code.toUpperCase()}» не найден.`));
-    }
+    await sendAirportLight(ctx, code);
   });
 
   bot.command('airport_full', async (ctx) => {
     const code = ctx.match?.trim();
-    if (!code) return ctx.reply('Укажите код аэропорта, например: /airport_full WAW');
-    try {
-      const a = await backendClient.getAirportFull(code);
-      await ctx.reply(
-        [
-          `Аэропорт: ${a.name} (${a.iata || '—'} / ${a.icao || '—'})`,
-          `Город / Страна: ${a.city || '—'}, ${a.country || '—'}`,
-          `Координаты: ${a.lat}, ${a.lon} (высота ${a.elevationFeet ?? '—'} ft)`,
-          `Часовой пояс: ${a.timezone || '—'} | ВПП: ${a.runwaysCount}`
-        ].join('\n')
-      );
-    } catch (err) {
-      await ctx.reply(formatApiError(err, `Аэропорт «${code.toUpperCase()}» не найден.`));
-    }
+    if (!code) return ctx.reply('Укажите код аэропорта, например: /airport_full OMDB');
+    await sendAirportFull(ctx, code);
   });
 
   bot.command('airline', async (ctx) => {
     const icao = ctx.match?.trim();
     if (!icao) return ctx.reply('Укажите ICAO код авиакомпании, например: /airline AFL');
-    try {
-      const airline = await backendClient.getAirline(icao);
-      await ctx.reply(`Авиакомпания: ${airline.name}\nIATA: ${airline.iata || '—'} | ICAO: ${airline.icao || '—'}`);
-    } catch (err) {
-      await ctx.reply(formatApiError(err, `Авиакомпания «${icao.toUpperCase()}» не найдена.`));
-    }
+    await sendAirline(ctx, icao);
+  });
+
+  bot.command('flight', async (ctx) => {
+    const flight = ctx.match?.trim();
+    if (!flight) return ctx.reply('Укажите номер рейса, например: /flight EK184');
+    await sendFlightSummary(ctx, flight);
   });
 
   bot.command('live', async (ctx) => {
-    const flight = ctx.match?.trim().toUpperCase();
+    const flight = ctx.match?.trim();
     if (!flight) return ctx.reply('Укажите номер рейса, например: /live AF1463');
-    try {
-      const res = await backendClient.getLiveFlights({ flights: flight });
-      if (!res.flights.length) {
-        return ctx.reply(`Рейс ${flight} сейчас не в воздухе или не найден.`);
-      }
-      const lines = res.flights.map(
-        (f) => `• ${f.callsign} (ID: ${f.id}): высота ${f.altitudeMeters} м, скорость ${f.speedKmh} км/ч, курс ${f.track}°, [${f.lat}, ${f.lon}]`
-      );
-      await ctx.reply(`Активные борты (${res.count}):\n${lines.join('\n')}`);
-    } catch (err) {
-      await ctx.reply(formatApiError(err, `Рейс «${flight}» не найден.`));
-    }
+    await sendLiveByFlight(ctx, flight);
   });
 
   bot.command('count', async (ctx) => {
     const bounds = ctx.match?.trim();
-    if (!bounds) return ctx.reply('Укажите границы (north,south,west,east), например:\n/count 50.682,46.218,14.422,22.243');
-    try {
-      const res = await backendClient.getLiveCount({ bounds });
-      await ctx.reply(`Количество бортов в заданной зоне: ${res.recordCount}`);
-    } catch (err) {
-      await ctx.reply(formatApiError(err, 'Данные по координатам не найдены.'));
-    }
-  });
-
-  bot.command('flight', async (ctx) => {
-    const flight = ctx.match?.trim().toUpperCase();
-    if (!flight) return ctx.reply('Укажите номер рейса, например: /flight EK184');
-    try {
-      const res = await backendClient.getFlightSummary({ flights: flight });
-      if (!res.summaries.length) {
-        return ctx.reply(`Сводка по рейсу ${flight} за последние 3 дня не найдена.`);
-      }
-      const lines = res.summaries.map(
-        (s) => `• ${s.flight} (${s.callsign}, борт ${s.aircraftType} ${s.registration}): ${s.originIcao} -> ${s.destinationIcao} | Вылет: ${s.takeoffUtc || '—'} | ID: ${s.fr24Id}`
-      );
-      await ctx.reply(`Найдено рейсов (${res.count}):\n${lines.join('\n')}`);
-    } catch (err) {
-      await ctx.reply(formatApiError(err, `Рейс «${flight}» не найден.`));
-    }
+    if (!bounds) return ctx.reply('Укажите границы: /count 50.682,46.218,14.422,22.243');
+    await sendLiveCount(ctx, bounds);
   });
 
   bot.command('track', async (ctx) => {
     const flightId = ctx.match?.trim();
     if (!flightId) return ctx.reply('Укажите fr24_id рейса, например: /track 34242a02');
-    try {
-      const t = await backendClient.getFlightTrack(flightId);
-      const pos = t.lastPosition
-        ? `Последняя точка (${t.lastPosition.timestamp}): [${t.lastPosition.lat}, ${t.lastPosition.lon}], высота ${t.lastPosition.altitudeMeters} м, скорость ${t.lastPosition.speedKmh} км/ч`
-        : 'Координаты трека отсутствуют';
-      await ctx.reply(`Трек рейса ${t.fr24Id}:\nВсего точек: ${t.pointsCount}\n${pos}`);
-    } catch (err) {
-      await ctx.reply(formatApiError(err, `Трек для ID «${flightId}» не найден.`));
-    }
+    await sendFlightTrack(ctx, flightId);
   });
 
   bot.command('usage', async (ctx) => {
-    try {
-      const u = await backendClient.getUsage('24h');
-      const items = u.data || [];
-      if (!items.length) return ctx.reply('За последние 24 часа запросов к API не зафиксировано.');
-      const lines = items.map((i) => `• ${i.endpoint}: ${i.request_count} запр. (${i.credits} кредитов)`);
-      await ctx.reply(`Расход API за 24ч:\n${lines.join('\n')}`);
-    } catch (err) {
-      await ctx.reply(formatApiError(err, 'Статистика использования недоступна.'));
-    }
+    await sendUsageReport(ctx, false);
   });
 
-  bot.catch((err) => {
-    console.error('Telegram Bot error:', err.error);
+  // --- Навигация по Inline-кнопкам главного меню и подменю ---
+  bot.callbackQuery('menu:main', async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText(MAIN_MENU_TEXT, { reply_markup: mainMenuKeyboard });
   });
 
-  bot.start();
-  console.log('Telegram bot started via Long Polling');
+  bot.callbackQuery('menu:flights', async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText('✈️ Раздел «Поиск рейса»\nВыберите способ поиска:', {
+      reply_markup: flightsSubmenuKeyboard
+    });
+  });
+
+  bot.callbackQuery('menu:airports', async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText('🏢 Раздел «Аэропорты»\nВыберите режим или быстрый пример:', {
+      reply_markup: airportsSubmenuKeyboard
+    });
+  });
+
+  bot.callbackQuery('menu:airlines', async (ctx) => {
+    ctx.session.step = 'AWAITING_AIRLINE_ICAO';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText(
+      '🛫 Введите 3-буквенный ICAO-код авиакомпании (например, AFL или UAE) либо выберите пример:',
+      { reply_markup: airlinesSubmenuKeyboard }
+    );
+  });
+
+  bot.callbackQuery('menu:nearby', async (ctx) => {
+    ctx.session.step = 'AWAITING_BOUNDS_OR_LOCATION';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText(
+      '🌍 Поиск самолётов рядом\n' +
+        '1. Отправьте свою геолокацию (через скрепку 📎 ➔ Геопозиция);\n' +
+        '2. Или введите координаты квадрата north,south,west,east;\n' +
+        '3. Или нажмите тестовую зону ниже:',
+      { reply_markup: nearbySubmenuKeyboard }
+    );
+  });
+
+  bot.callbackQuery('menu:usage', async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await sendUsageReport(ctx, true);
+  });
+
+  // --- Сценарий «Авиабилеты» ---
+  bot.callbackQuery('menu:tickets', async (ctx) => {
+    ctx.session.step = 'AWAITING_TICKETS_DATA';
+    await ctx.answerCallbackQuery('Доступные авиабилеты');
+    await ctx.editMessageText('Здесь скоро будут выгодные авиабилеты для Вас', {
+      reply_markup: ticketsKeyboard
+    });
+  });
+
+  bot.callbackQuery('action:buy_ticket', async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText('Стараемся сделать как можно лучше!', {
+      reply_markup: backToMainKeyboard
+    });
+  });
+
+  // --- Переход в режим ожидания текстового ввода (пошаговые сценарии) ---
+  bot.callbackQuery('action:flight_summary', async (ctx) => {
+    ctx.session.step = 'AWAITING_FLIGHT_SUMMARY';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText('🔍 Введите номер рейса (например, EK184 или SU100):', {
+      reply_markup: cancelKeyboard
+    });
+  });
+
+  bot.callbackQuery('action:flight_live', async (ctx) => {
+    ctx.session.step = 'AWAITING_FLIGHT_LIVE';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText('📡 Введите номер рейса для поиска в воздухе (например, AF1463):', {
+      reply_markup: cancelKeyboard
+    });
+  });
+
+  bot.callbackQuery('action:flight_track', async (ctx) => {
+    ctx.session.step = 'AWAITING_TRACK_ID';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText('🗺 Введите внутренний fr24_id рейса (например, 34242a02):', {
+      reply_markup: cancelKeyboard
+    });
+  });
+
+  bot.callbackQuery('action:airport_light', async (ctx) => {
+    ctx.session.step = 'AWAITING_AIRPORT_LIGHT';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText('📋 Введите код аэропорта IATA или ICAO (например, ESSA или OMDB):', {
+      reply_markup: cancelKeyboard
+    });
+  });
+
+  bot.callbackQuery('action:airport_full', async (ctx) => {
+    ctx.session.step = 'AWAITING_AIRPORT_FULL';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText('📑 Введите код аэропорта для полной карточки (например, OMDB):', {
+      reply_markup: cancelKeyboard
+    });
+  });
+
+  // --- Быстрые действия по нажатию на кнопки-примеры и связанные карточки ---
+  bot.callbackQuery(/^quick:airport:(.+)$/, async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await sendAirportLight(ctx, ctx.match[1]);
+  });
+
+  bot.callbackQuery(/^quick:airport_full:(.+)$/, async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await sendAirportFull(ctx, ctx.match[1]);
+  });
+
+  bot.callbackQuery(/^quick:airline:(.+)$/, async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await sendAirline(ctx, ctx.match[1]);
+  });
+
+  bot.callbackQuery(/^quick:live:(.+)$/, async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await sendLiveByFlight(ctx, ctx.match[1]);
+  });
+
+  bot.callbackQuery(/^quick:track:(.+)$/, async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await sendFlightTrack(ctx, ctx.match[1]);
+  });
+
+  bot.callbackQuery(/^quick:count:(.+)$/, async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await sendLiveCount(ctx, ctx.match[1]);
+  });
+
+  bot.callbackQuery(/^quick:live_bounds:(.+)$/, async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await sendLiveByBounds(ctx, ctx.match[1]);
+  });
+
+  // --- Обработка геолокации (для сценария «Самолёты рядом») ---
+  bot.on('message:location', async (ctx) => {
+    const { latitude, longitude } = ctx.message.location;
+    ctx.session.step = 'IDLE';
+    const north = (latitude + 1.0).toFixed(3);
+    const south = (latitude - 1.0).toFixed(3);
+    const west = (longitude - 1.5).toFixed(3);
+    const east = (longitude + 1.5).toFixed(3);
+    const bounds = `${north},${south},${west},${east}`;
+    await sendLiveCount(ctx, bounds);
+  });
+
+  // --- Обработка обычного текста в зависимости от текущего шага диалога ---
+  bot.on('message:text', async (ctx) => {
+    const text = ctx.message.text.trim();
+
+
+ if (text.startsWith('/')) return;
+const step = ctx.session.step;
+ctx.session.step = 'IDLE';
+switch (step) {
+case 'AWAITING_FLIGHT_SUMMARY':
+return sendFlightSummary(ctx, text);
+case 'AWAITING_FLIGHT_LIVE':
+return sendLiveByFlight(ctx, text);
+case 'AWAITING_TRACK_ID':
+return sendFlightTrack(ctx, text);
+case 'AWAITING_AIRPORT_LIGHT':
+return sendAirportLight(ctx, text);
+case 'AWAITING_AIRPORT_FULL':
+return sendAirportFull(ctx, text);
+case 'AWAITING_AIRLINE_ICAO':
+return sendAirline(ctx, text);
+case 'AWAITING_BOUNDS_OR_LOCATION':
+return sendLiveCount(ctx, text);
+default:
+return ctx.reply('Выберите действие в меню:', { reply_markup: mainMenuKeyboard });
 }
+});
+bot.catch((err) => {
+console.error('Telegram Bot error:', err.error);
+});
+bot.start();
+console.log('Telegram bot started via Long Polling');
+}   
