@@ -1,7 +1,10 @@
 const BACKEND_URL = process.env.BACKEND_URL || 'http://backend:3000';
 
-async function fetchBackend(path) {
-  const response = await fetch(`${BACKEND_URL}${path}`);
+async function fetchBackend(path, options = {}) {
+  const response = await fetch(`${BACKEND_URL}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options
+  });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const err = new Error(data.error || `Backend HTTP ${response.status}`);
@@ -30,5 +33,10 @@ export const backendClient = {
     return fetchBackend(`/api/v1/flights/summary?${qs}`);
   },
   getFlightTrack: (flightId) => fetchBackend(`/api/v1/flights/tracks/${encodeURIComponent(flightId)}`),
-  getUsage: (period = '24h') => fetchBackend(`/api/v1/flights/usage?period=${encodeURIComponent(period)}`)
+  getUsage: (period = '24h') => fetchBackend(`/api/v1/flights/usage?period=${encodeURIComponent(period)}`),
+  savePilgrimRequest: (payload) =>
+    fetchBackend('/api/v1/tickets/pilgrim', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    })
 };
