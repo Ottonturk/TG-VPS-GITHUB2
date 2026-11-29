@@ -3,12 +3,13 @@ import { backendClient } from './backendClient.js';
 import {
   airlinesSubmenuKeyboard,
   airportsSubmenuKeyboard,
-  backToMainKeyboard,
+  backHomeResultKeyboard,
   cancelKeyboard,
   flightsSubmenuKeyboard,
   mainMenuKeyboard,
   nearbySubmenuKeyboard,
-  ticketsKeyboard
+  pilgrimTripTypeKeyboard,
+  buildTicketsMenuKeyboard
 } from './keyboards.js';
 import {
   sendAirline,
@@ -32,10 +33,10 @@ if (!token || token === 'your_token_here') {
 } else {
   const bot = new Bot(token);
 
-  // Подключаем сессии для пошаговых диалогов
+  // Подключаем сессии для пошаговых диалогов и черновиков заявок
   bot.use(
     session({
-      initial: () => ({ step: 'IDLE' })
+      initial: () => ({ step: 'IDLE', ticketDraft: null })
     })
   );
 
@@ -48,13 +49,14 @@ if (!token || token === 'your_token_here') {
     ])
     .catch((err) => console.error('Failed to set bot commands:', err));
 
-  // --- Слэш-команды (сохранён весь прежний функционал) ---
+  // --- Слэш-команды ---
   bot.command('start', async (ctx) => {
     ctx.session.step = 'IDLE';
+    ctx.session.ticketDraft = null;
     try {
       const health = await backendClient.getHealth();
       await ctx.reply(
-        `Бот на связи! (Backend: ${health.status} | FR24: ${health.fr24Configured ? 'да' : 'нет'})\n\n${MAIN_MENU_TEXT}`,
+        `Бот на связи! (Backend: ${health.status} | БД: ${health.dbConnected ? 'да' : 'нет'} | FR24: ${health.fr24Configured ? 'да' : 'нет'})\n\n${MAIN_MENU_TEXT}`,
         { reply_markup: mainMenuKeyboard }
       );
     } catch {
@@ -66,6 +68,7 @@ if (!token || token === 'your_token_here') {
 
   bot.command('help', async (ctx) => {
     ctx.session.step = 'IDLE';
+    ctx.session.ticketDraft = null;
     await ctx.reply(
       'Используйте интерактивные кнопки в /start или быстрые команды:\n' +
         '/airport ESSA — краткая инфо об аэропорте\n' +
@@ -129,6 +132,7 @@ if (!token || token === 'your_token_here') {
   // --- Навигация по Inline-кнопкам главного меню и подменю ---
   bot.callbackQuery('menu:main', async (ctx) => {
     ctx.session.step = 'IDLE';
+    ctx.session.ticketDraft = null;
     await ctx.answerCallbackQuery();
     await ctx.editMessageText(MAIN_MENU_TEXT, { reply_markup: mainMenuKeyboard });
   });
@@ -176,24 +180,47 @@ if (!token || token === 'your_token_here') {
     await sendUsageReport(ctx, true);
   });
 
-  // --- Сценарий «Авиабилеты» ---
+  // --- Раздел «Авиабилеты» (Aviasales, Trip.com, Яндекс Путешествия, Pilgrim) ---
   bot.callbackQuery('menu:tickets', async (ctx) => {
-    ctx.session.step = 'AWAITING_TICKETS_DATA';
-    await ctx.answerCallbackQuery('Доступные авиабилеты');
-    await ctx.editMessageText('Здесь скоро будут выгодные авиабилеты для Вас', {
-      reply_markup: ticketsKeyboard
-    });
-  });
-
-  bot.callbackQuery('action:buy_ticket', async (ctx) => {
     ctx.session.step = 'IDLE';
+    ctx.session.ticketDraft = null;
     await ctx.answerCallbackQuery();
-    await ctx.editMessageText('Стараемся сделать как можно лучше!', {
-      reply_markup: backToMainKeyboard
+    const kb = buildTicketsMenuKeyboard(process.env.PUBLIC_BASE_URL, ctx.from);
+    await ctx.editMessageText(
+      '🎫 Поиск авиабилетов\nВыберите сервис для поиска или оставьте заявку в Pilgrim:',
+      { reply_markup: kb }
+    );
+  });
+
+  bot.callbackQuery('action:pilgrim_start', async (ctx) => {
+    ctx.session.step = 'IDLE';
+    ctx.session.ticketDraft = {
+      telegramId: ctx.from?.id || null,
+      telegramUsername: ctx.from?.username || null
+    };
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText(
+      '⚠️ Приложение работает в демо-режиме.\nВы можете сами указать параметры интересующего авиабилета.\n\nВыберите тип маршрута:',
+      { reply_markup: pilgrimTripTypeKeyboard }
+    );
+  });
+
+  bot.callbackQuery(/^pilgrim:type:(one_way|round_trip)$/, async (ctx) => {
+    const tripType = ctx.match[1];
+    ctx.session.ticketDraft = {
+      ...(ctx.session.ticketDraft || {}),
+      telegramId: ctx.from?.id || null,
+      telegramUsername: ctx.from?.username || null,
+      tripType
+    };
+    ctx.session.step = 'AWAITING_TICKET_ORIGIN';
+    await ctx.answerCallbackQuery();
+    await ctx.editMessageText('1️⃣ Введите город или аэропорт вылета («Откуда», например: Москва или MOW):', {
+      reply_markup: cancelKeyboard
     });
   });
 
-  // --- Переход в режим ожидания текстового ввода (пошаговые сценарии) ---
+  // --- Переход в режим ожидания текстового ввода (сценарии FR24) ---
   bot.callbackQuery('action:flight_summary', async (ctx) => {
     ctx.session.step = 'AWAITING_FLIGHT_SUMMARY';
     await ctx.answerCallbackQuery();
@@ -259,42 +286,36 @@ if (!token || token === 'your_token_here') {
     await sendLiveByFlight(ctx, ctx.match[1]);
   });
 
-  bot.callbackQuery(/^quick:track:(.+)$/, async (ctx) => {
-    ctx.session.step = 'IDLE';
-    await ctx.answerCallbackQuery();
-    await sendFlightTrack(ctx, ctx.match[1]);
-  });
-
-  bot.callbackQuery(/^quick:count:(.+)$/, async (ctx) => {
-    ctx.session.step = 'IDLE';
-    await ctx.answerCallbackQuery();
-    await sendLiveCount(ctx, ctx.match[1]);
-  });
-
-  bot.callbackQuery(/^quick:live_bounds:(.+)$/, async (ctx) => {
-    ctx.session.step = 'IDLE';
-    await ctx.answerCallbackQuery();
-    await sendLiveByBounds(ctx, ctx.match[1]);
-  });
-
-  // --- Обработка геолокации (для сценария «Самолёты рядом») ---
-  bot.on('message:location', async (ctx) => {
-    const { latitude, longitude } = ctx.message.location;
-    ctx.session.step = 'IDLE';
-    const north = (latitude + 1.0).toFixed(3);
-    const south = (latitude - 1.0).toFixed(3);
-    const west = (longitude - 1.5).toFixed(3);
-    const east = (longitude + 1.5).toFixed(3);
-    const bounds = `${north},${south},${west},${east}`;
-    await sendLiveCount(ctx, bounds);
-  });
-
-  // --- Обработка обычного текста в зависимости от текущего шага диалога ---
-  bot.on('message:text', async (ctx) => {
-    const text = ctx.message.text.trim();
-
-
- if (text.startsWith('/')) return;
+bot.callbackQuery(/^quick:track:(.+)$/, async (ctx) => {
+ctx.session.step = 'IDLE';
+await ctx.answerCallbackQuery();
+await sendFlightTrack(ctx, ctx.match[1]);
+});
+bot.callbackQuery(/^quick:count:(.+)$/, async (ctx) => {
+ctx.session.step = 'IDLE';
+await ctx.answerCallbackQuery();
+await sendLiveCount(ctx, ctx.match[1]);
+});
+bot.callbackQuery(/^quick:live_bounds:(.+)$/, async (ctx) => {
+ctx.session.step = 'IDLE';
+await ctx.answerCallbackQuery();
+await sendLiveByBounds(ctx, ctx.match[1]);
+});
+// --- Обработка геолокации (для сценария «Самолёты рядом») ---
+bot.on('message:location', async (ctx) => {
+const { latitude, longitude } = ctx.message.location;
+ctx.session.step = 'IDLE';
+const north = (latitude + 1.0).toFixed(3);
+const south = (latitude - 1.0).toFixed(3);
+const west = (longitude - 1.5).toFixed(3);
+const east = (longitude + 1.5).toFixed(3);
+const bounds = `${north},${south},${west},${east}`;
+await sendLiveCount(ctx, bounds);
+});
+// --- Обработка обычного текста в зависимости от текущего шага диалога ---
+bot.on('message:text', async (ctx) => {
+const text = ctx.message.text.trim();
+if (text.startsWith('/')) return;
 const step = ctx.session.step;
 ctx.session.step = 'IDLE';
 switch (step) {
@@ -312,6 +333,65 @@ case 'AWAITING_AIRLINE_ICAO':
 return sendAirline(ctx, text);
 case 'AWAITING_BOUNDS_OR_LOCATION':
 return sendLiveCount(ctx, text);
+// Пошаговый сценарий Pilgrim
+case 'AWAITING_TICKET_ORIGIN':
+ctx.session.ticketDraft = { ...(ctx.session.ticketDraft || {}), origin: text };
+ctx.session.step = 'AWAITING_TICKET_DEST';
+return ctx.reply('2️⃣ Введите город или аэропорт прилёта («Куда», например: Дубай или DXB):', {
+reply_markup: cancelKeyboard
+});
+case 'AWAITING_TICKET_DEST':
+ctx.session.ticketDraft = { ...(ctx.session.ticketDraft || {}), destination: text };
+ctx.session.step = 'AWAITING_TICKET_DEPART';
+return ctx.reply('3️⃣ Введите дату вылета («Когда туда», например: 15.12.2026):', {
+reply_markup: cancelKeyboard
+});
+case 'AWAITING_TICKET_DEPART':
+ctx.session.ticketDraft = { ...(ctx.session.ticketDraft || {}), dateDepart: text };
+if (ctx.session.ticketDraft.tripType === 'round_trip') {
+ctx.session.step = 'AWAITING_TICKET_RETURN';
+return ctx.reply('4️⃣ Введите дату обратного вылета («Когда обратно», например: 22.12.2026):', {
+reply_markup: cancelKeyboard
+});
+}
+ctx.session.ticketDraft.dateReturn = null;
+ctx.session.step = 'AWAITING_TICKET_PASSENGERS';
+return ctx.reply('4️⃣ Сколько пассажиров? (укажите число, например: 1):', {
+reply_markup: cancelKeyboard
+});
+case 'AWAITING_TICKET_RETURN':
+ctx.session.ticketDraft = { ...(ctx.session.ticketDraft || {}), dateReturn: text };
+ctx.session.step = 'AWAITING_TICKET_PASSENGERS';
+return ctx.reply('5️⃣ Сколько пассажиров? (укажите число, например: 1):', {
+reply_markup: cancelKeyboard
+});
+case 'AWAITING_TICKET_PASSENGERS': {
+const count = Number.parseInt(text, 10);
+if (!Number.isFinite(count) || count < 1 || count > 9) {
+ctx.session.step = 'AWAITING_TICKET_PASSENGERS';
+return ctx.reply('Пожалуйста, введите корректное число пассажиров от 1 до 9:', {
+reply_markup: cancelKeyboard
+});
+}
+const draft = {
+...(ctx.session.ticketDraft || {}),
+telegramId: ctx.from?.id || null,
+telegramUsername: ctx.from?.username || null,
+passengers: count
+};
+ctx.session.ticketDraft = null;
+try {
+await backendClient.savePilgrimRequest(draft);
+return ctx.reply('Спасибо, мы учтем ваш интерес к данному направлению', {
+reply_markup: backHomeResultKeyboard
+});
+} catch (err) {
+console.error('Pilgrim save error:', err.message);
+return ctx.reply('Не удалось сохранить заявку из-за ошибки сервера. Попробуйте позже.', {
+reply_markup: backHomeResultKeyboard
+});
+}
+}
 default:
 return ctx.reply('Выберите действие в меню:', { reply_markup: mainMenuKeyboard });
 }
@@ -321,4 +401,4 @@ console.error('Telegram Bot error:', err.error);
 });
 bot.start();
 console.log('Telegram bot started via Long Polling');
-}   
+}
