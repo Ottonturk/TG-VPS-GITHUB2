@@ -15,13 +15,6 @@ async function fetchBackend(path, options = {}) {
   return data;
 }
 
-savePilgrimRequest: (payload) =>
-    fetchBackend('/api/v1/tickets/pilgrim', {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    }),
-  getTicketStats: () => fetchBackend('/api/v1/tickets/stats')
-
 
 export const backendClient = {
   getHealth: () => fetchBackend('/api/health'),
@@ -46,5 +39,6 @@ export const backendClient = {
     fetchBackend('/api/v1/tickets/pilgrim', {
       method: 'POST',
       body: JSON.stringify(payload)
-    })
+    }),
+  getTicketStats: () => fetchBackend('/api/v1/tickets/stats')
 };
