@@ -78,22 +78,35 @@ router.post('/pilgrim', async (req, res) => {
   }
 });
 
-// GET /api/v1/tickets/stats (сводка кликов и заявок для проверки)
+// GET /api/v1/tickets/stats (расширенная сводка для админ-команды /stats)
 router.get('/stats', async (req, res) => {
   if (!pool) {
     return res.status(503).json({ error: 'Database is not configured' });
   }
   try {
-    const clicks = await pool.query('SELECT provider, COUNT(*)::int AS count FROM partner_clicks GROUP BY provider');
-    const requests = await pool.query('SELECT COUNT(*)::int AS count FROM pilgrim_requests');
+    const clicksRes = await pool.query(
+      'SELECT provider, COUNT(*)::int AS count FROM partner_clicks GROUP BY provider ORDER BY count DESC'
+    );
+    const totalRequestsRes = await pool.query(
+      'SELECT COUNT(*)::int AS count FROM pilgrim_requests'
+    );
+    const recentRequestsRes = await pool.query(
+      `SELECT id, telegram_username, trip_type, origin, destination, date_depart, date_return, passengers, created_at
+       FROM pilgrim_requests
+       ORDER BY id DESC
+       LIMIT 5`
+    );
+
     res.json({
-      partnerClicks: clicks.rows,
-      pilgrimRequestsCount: requests.rows.count
+      partnerClicks: clicksRes.rows,
+      pilgrimTotalCount: totalRequestsRes.rows[0].count,
+      recentPilgrimRequests: recentRequestsRes.rows
     });
   } catch (err) {
     console.error('Failed to load ticket stats:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
+
 
 export default router;

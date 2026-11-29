@@ -4,14 +4,15 @@ import {
   airlinesSubmenuKeyboard,
   airportsSubmenuKeyboard,
   backHomeResultKeyboard,
+  buildTicketsMenuKeyboard,
   cancelKeyboard,
   flightsSubmenuKeyboard,
   mainMenuKeyboard,
   nearbySubmenuKeyboard,
-  pilgrimTripTypeKeyboard,
-  buildTicketsMenuKeyboard
+  pilgrimTripTypeKeyboard
 } from './keyboards.js';
 import {
+  sendAdminStats,
   sendAirline,
   sendAirportFull,
   sendAirportLight,
@@ -24,6 +25,11 @@ import {
 } from './handlers.js';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
+
+const adminIds = (process.env.ADMIN_TELEGRAM_IDS || '')
+  .split(',')
+  .map((id) => Number(id.trim()))
+  .filter((id) => Number.isFinite(id) && id > 0);
 
 const MAIN_MENU_TEXT = '✈️ Радар рейсов Flightradar24\nВыберите нужный раздел в меню ниже:';
 
@@ -127,6 +133,14 @@ if (!token || token === 'your_token_here') {
 
   bot.command('usage', async (ctx) => {
     await sendUsageReport(ctx, false);
+  });
+
+  bot.command('stats', async (ctx) => {
+    const userId = ctx.from?.id;
+    if (!userId || !adminIds.includes(userId)) {
+      return ctx.reply('⛔ У вас нет прав для выполнения этой команды.');
+    }
+    await sendAdminStats(ctx);
   });
 
   // --- Навигация по Inline-кнопкам главного меню и подменю ---
@@ -271,21 +285,18 @@ if (!token || token === 'your_token_here') {
   bot.callbackQuery(/^quick:airport_full:(.+)$/, async (ctx) => {
     ctx.session.step = 'IDLE';
     await ctx.answerCallbackQuery();
-    await sendAirportFull(ctx, ctx.match[1]);
-  });
-
-  bot.callbackQuery(/^quick:airline:(.+)$/, async (ctx) => {
-    ctx.session.step = 'IDLE';
-    await ctx.answerCallbackQuery();
-    await sendAirline(ctx, ctx.match[1]);
-  });
-
-  bot.callbackQuery(/^quick:live:(.+)$/, async (ctx) => {
-    ctx.session.step = 'IDLE';
-    await ctx.answerCallbackQuery();
-    await sendLiveByFlight(ctx, ctx.match[1]);
-  });
-
+await sendAirportFull(ctx, ctx.match[1]);
+});
+bot.callbackQuery(/^quick:airline:(.+)$/, async (ctx) => {
+ctx.session.step = 'IDLE';
+await ctx.answerCallbackQuery();
+await sendAirline(ctx, ctx.match[1]);
+});
+bot.callbackQuery(/^quick:live:(.+)$/, async (ctx) => {
+ctx.session.step = 'IDLE';
+await ctx.answerCallbackQuery();
+await sendLiveByFlight(ctx, ctx.match[1]);
+});
 bot.callbackQuery(/^quick:track:(.+)$/, async (ctx) => {
 ctx.session.step = 'IDLE';
 await ctx.answerCallbackQuery();
@@ -309,7 +320,7 @@ const north = (latitude + 1.0).toFixed(3);
 const south = (latitude - 1.0).toFixed(3);
 const west = (longitude - 1.5).toFixed(3);
 const east = (longitude + 1.5).toFixed(3);
-const bounds = `${north},${south},${west},${east}`;
+const bounds = [north, south, west, east].join(',');
 await sendLiveCount(ctx, bounds);
 });
 // --- Обработка обычного текста в зависимости от текущего шага диалога ---
