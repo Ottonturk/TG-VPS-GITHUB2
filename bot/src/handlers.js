@@ -195,3 +195,39 @@ export async function sendUsageReport(ctx, editMode = false) {
     }
   }
 }
+
+export async function sendAdminStats(ctx) {
+  try {
+    const stats = await backendClient.getTicketStats();
+
+    const clicksLines = stats.partnerClicks.length
+      ? stats.partnerClicks.map((c) => `• ${c.provider.toUpperCase()}: ${c.count} перех.`).join('\n')
+      : '• Переходов пока не было';
+
+    const requestsLines = stats.recentPilgrimRequests.length
+      ? stats.recentPilgrimRequests.map((r) => {
+          const user = r.telegram_username ? `@${r.telegram_username}` : 'без ника';
+          const dates = r.trip_type === 'round_trip'
+            ? `${r.date_depart} ⇄ ${r.date_return || '—'}`
+            : `${r.date_depart} (в 1 сторону)`;
+          return `#${r.id} | ${r.origin} ➔ ${r.destination} | ${dates} | ${r.passengers} пасс. (${user})`;
+        }).join('\n')
+      : '• Заявок пока нет';
+
+    const message = [
+      '📈 **Статистика бота (Admin)**',
+      '',
+      '🔗 **Клики по партнёрам:**',
+      clicksLines,
+      '',
+      `🧭 **Заявки Pilgrim (всего: ${stats.pilgrimTotalCount}):**`,
+      requestsLines
+    ].join('\n');
+
+    await ctx.reply(message, { parse_mode: 'Markdown', reply_markup: backToMainKeyboard });
+  } catch (err) {
+    await ctx.reply(formatApiError(err, 'Не удалось загрузить статистику.'), {
+      reply_markup: backToMainKeyboard
+    });
+  }
+}
