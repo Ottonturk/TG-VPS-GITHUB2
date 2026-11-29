@@ -66,12 +66,19 @@ export async function sendFlightSummary(ctx, flight) {
   const cleanFlight = flight.toUpperCase();
   try {
     const res = await backendClient.getFlightSummary({ flights: cleanFlight });
-    if (!res.summaries.length) {
+    if (!res.summaries || !res.summaries.length) {
       return ctx.reply(`Сводка по рейсу ${cleanFlight} за последние 3 дня не найдена.`, {
         reply_markup: backToMainKeyboard
       });
     }
-    const first = res.summaries;
+    const first = res.summaries.at(0);
+    const favCode =
+      first.flight && first.flight !== 'N/A'
+        ? first.flight
+        : first.callsign && first.callsign !== 'N/A'
+          ? first.callsign
+          : cleanFlight;
+
     const lines = res.summaries.map(
       (s) =>
         `✈️ ${s.flight} (${s.callsign}, борт ${s.aircraftType} ${s.registration}):\n` +
@@ -80,7 +87,7 @@ export async function sendFlightSummary(ctx, flight) {
         `ID рейса: ${s.fr24Id}`
     );
     await ctx.reply(`Найдено рейсов (${res.count}):\n\n${lines.join('\n\n')}`, {
-      reply_markup: flightSummaryResultKeyboard(first.flight, first.fr24Id, first.destinationIcao, false)
+      reply_markup: flightSummaryResultKeyboard(favCode, first.fr24Id, first.destinationIcao, false)
     });
   } catch (err) {
     await ctx.reply(formatApiError(err, `Рейс «${cleanFlight}» не найден.`), {
@@ -93,11 +100,12 @@ export async function sendLiveByFlight(ctx, flight) {
   const cleanFlight = flight.toUpperCase();
   try {
     const res = await backendClient.getLiveFlights({ flights: cleanFlight });
-    if (!res.flights.length) {
+    if (!res.flights || !res.flights.length) {
       return ctx.reply(`Рейс ${cleanFlight} сейчас не в воздухе или не найден.`, {
         reply_markup: backToMainKeyboard
       });
     }
+    const first = res.flights.at(0);
     const lines = res.flights.map(
       (f) =>
         `📡 ${f.callsign} (ID: ${f.id})\n` +
@@ -105,7 +113,7 @@ export async function sendLiveByFlight(ctx, flight) {
         `Координаты: [${f.lat}, ${f.lon}]`
     );
     await ctx.reply(`Активные борты (${res.count}):\n\n${lines.join('\n\n')}`, {
-      reply_markup: backToMainKeyboard
+      reply_markup: flightSummaryResultKeyboard(cleanFlight, first.id, null, false)
     });
   } catch (err) {
     await ctx.reply(formatApiError(err, `Рейс «${cleanFlight}» не найден.`), {
@@ -117,7 +125,7 @@ export async function sendLiveByFlight(ctx, flight) {
 export async function sendLiveByBounds(ctx, bounds) {
   try {
     const res = await backendClient.getLiveFlights({ bounds, limit: 5 });
-    if (!res.flights.length) {
+    if (!res.flights || !res.flights.length) {
       return ctx.reply('В заданной зоне активных бортов не найдено.', {
         reply_markup: backToMainKeyboard
       });
@@ -189,6 +197,9 @@ export async function sendUsageReport(ctx, editMode = false) {
       await ctx.reply(text, { reply_markup: usageKeyboard });
     }
   } catch (err) {
+    if (err.description?.includes('message is not modified') || err.message?.includes('message is not modified')) {
+      return;
+    }
     const msg = formatApiError(err, 'Статистика использования недоступна.');
     if (editMode) {
       await ctx.editMessageText(msg, { reply_markup: backToMainKeyboard });
@@ -241,6 +252,9 @@ export async function sendUserCabinet(ctx, editMode = false) {
       await ctx.reply(text, { reply_markup: kb });
     }
   } catch (err) {
+    if (err.description?.includes('message is not modified') || err.message?.includes('message is not modified')) {
+      return;
+    }
     const msg = formatApiError(err, 'Не удалось загрузить профиль.');
     if (editMode) {
       await ctx.editMessageText(msg, { reply_markup: backToMainKeyboard });
@@ -264,23 +278,22 @@ export async function sendAdminStats(ctx) {
             const user = r.telegram_username ? `@${r.telegram_username}` : 'без ника';
             const dates =
               r.trip_type === 'round_trip'
-                ? `${r.date_depart} ⇄ ${r.date_return || '—'}`
-                : `${r.date_depart} (в 1 сторону)`;
-            return `#${r.id} | ${r.origin} ➔ ${r.destination} | ${dates} | ${r.passengers} пасс. (${user})`;
-          })
-          .join('\n')
-      : '• Заявок пока нет';
+                ? r.date_depart + ' ⇄ ' + (r.date_return || '—')
+                : r.date_depart + ' (в 1 сторону)';
 
-    const message = [
-      '📈 Статистика бота (Admin)',
-      '',
-      '🔗 Клики по партнёрам:',
-      clicksLines,
-      '',
-      `🧭 Заявки Pilgrim (всего: ${stats.pilgrimTotalCount}):`,
-      requestsLines
-    ].join('\n');
-
+return '#' + r.id + ' | ' + r.origin + ' ➔ ' + r.destination + ' | ' + dates + ' | ' + r.passengers + ' пасс. (' + user + ')';
+})
+.join('\n')
+: '• Заявок пока нет';
+const message = [
+'📈 Статистика бота (Admin)',
+'',
+'🔗 Клики по партнёрам:',
+clicksLines,
+'',
+'🧭 Заявки Pilgrim (всего: ' + stats.pilgrimTotalCount + '):',
+requestsLines
+].join('\n');
 await ctx.reply(message, { reply_markup: backToMainKeyboard });
 } catch (err) {
 await ctx.reply(formatApiError(err, 'Не удалось загрузить статистику.'), {
@@ -288,4 +301,3 @@ reply_markup: backToMainKeyboard
 });
 }
 }
-
