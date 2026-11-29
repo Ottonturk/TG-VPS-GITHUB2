@@ -80,7 +80,7 @@ def test_backend_validation_and_health():
             assert False, "Expected HTTP 302"
         except urllib.error.HTTPError as e:
             assert e.code == 302
-            assert "aviasales.ru" in e.headers.get("Location", "")
+            assert "https://aviasales.tp.st/AYH9nTs0" in e.headers.get("Location", "")
 
         # 5. Проверяем ответ 503 при попытке сохранить заявку Pilgrim без DATABASE_URL
         req = urllib.request.Request(
