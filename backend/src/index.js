@@ -3,6 +3,7 @@ import { config } from './config/env.js';
 import { initDb } from './db/postgres.js';
 import flightsRouter from './routes/flights.routes.js';
 import ticketsRouter from './routes/tickets.routes.js';
+import usersRouter from './routes/users.routes.js';
 
 const app = express();
 app.use(express.json());
@@ -29,13 +30,15 @@ app.get('/api/v1/info', (req, res) => {
       '/api/v1/flights/airports/:code',
       '/api/v1/flights/live',
       '/api/v1/tickets/go/:provider',
-      '/api/v1/tickets/pilgrim'
+      '/api/v1/tickets/pilgrim',
+      '/api/v1/users/:telegramId/profile'
     ]
   });
 });
 
 app.use('/api/v1/flights', flightsRouter);
 app.use('/api/v1/tickets', ticketsRouter);
+app.use('/api/v1/users', usersRouter);
 
 async function start() {
   try {

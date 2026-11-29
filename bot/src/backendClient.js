@@ -15,7 +15,6 @@ async function fetchBackend(path, options = {}) {
   return data;
 }
 
-
 export const backendClient = {
   getHealth: () => fetchBackend('/api/health'),
   getAirport: (code) => fetchBackend(`/api/v1/flights/airports/${encodeURIComponent(code)}`),
@@ -40,5 +39,22 @@ export const backendClient = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
-  getTicketStats: () => fetchBackend('/api/v1/tickets/stats')
+  getTicketStats: () => fetchBackend('/api/v1/tickets/stats'),
+
+  // Методы личного кабинета и избранного
+  getUserProfile: (telegramId) => fetchBackend(`/api/v1/users/${encodeURIComponent(telegramId)}/profile`),
+  addFavorite: (telegramId, itemType, itemCode) =>
+    fetchBackend(`/api/v1/users/${encodeURIComponent(telegramId)}/favorites`, {
+      method: 'POST',
+      body: JSON.stringify({ itemType, itemCode })
+    }),
+  removeFavoriteById: (telegramId, favoriteId) =>
+    fetchBackend(`/api/v1/users/${encodeURIComponent(telegramId)}/favorites/${encodeURIComponent(favoriteId)}`, {
+      method: 'DELETE'
+    }),
+  removeFavoriteByCode: (telegramId, itemType, itemCode) =>
+    fetchBackend(
+      `/api/v1/users/${encodeURIComponent(telegramId)}/favorites/by-code/${encodeURIComponent(itemType)}/${encodeURIComponent(itemCode)}`,
+      { method: 'DELETE' }
+    )
 };

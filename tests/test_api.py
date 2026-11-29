@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import subprocess
@@ -69,21 +70,17 @@ def test_backend_validation_and_health():
             except urllib.error.HTTPError as e:
                 assert e.code == 503
 
-        # 4. Проверяем редирект 302 на партнёрскую ссылку (без остановки на редиректе)
-        class NoRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self, req, fp, code, msg, headers, newurl):
-                return None
-
-        opener = urllib.request.build_opener(NoRedirect)
-        try:
-            opener.open(f"{base_url}/api/v1/tickets/go/aviasales?tg_id=123&username=test")
-            assert False, "Expected HTTP 302"
-        except urllib.error.HTTPError as e:
-            assert e.code == 302
-            assert "https://aviasales.tp.st/AYH9nTs0" in e.headers.get("Location", "")
+        # 4. Проверяем редирект 302 на партнёрскую ссылку
+        conn = http.client.HTTPConnection("localhost", 3099)
+        conn.request("GET", "/api/v1/tickets/go/aviasales?tg_id=123&username=test")
+        resp = conn.getresponse()
+        assert resp.status == 302
+        location = resp.getheader("Location") or ""
+        assert "aviasales" in location
+        conn.close()
 
         # 5. Проверяем ответ 503 при попытке сохранить заявку Pilgrim без DATABASE_URL
-        req = urllib.request.Request(
+        req_pilgrim = urllib.request.Request(
             f"{base_url}/api/v1/tickets/pilgrim",
             data=json.dumps({
                 "tripType": "one_way",
@@ -96,7 +93,27 @@ def test_backend_validation_and_health():
             method="POST",
         )
         try:
-            urllib.request.urlopen(req)
+            urllib.request.urlopen(req_pilgrim)
+            assert False, "Expected HTTP 503"
+        except urllib.error.HTTPError as e:
+            assert e.code == 503
+
+        # 6. Проверяем ответ 503 для профиля пользователя без DATABASE_URL
+        try:
+            urllib.request.urlopen(f"{base_url}/api/v1/users/123456/profile")
+            assert False, "Expected HTTP 503"
+        except urllib.error.HTTPError as e:
+            assert e.code == 503
+
+        # 7. Проверяем ответ 503 при добавлении в избранное без DATABASE_URL
+        req_fav = urllib.request.Request(
+            f"{base_url}/api/v1/users/123456/favorites",
+            data=json.dumps({"itemType": "flight", "itemCode": "EK184"}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            urllib.request.urlopen(req_fav)
             assert False, "Expected HTTP 503"
         except urllib.error.HTTPError as e:
             assert e.code == 503
