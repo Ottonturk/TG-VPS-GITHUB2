@@ -39,6 +39,17 @@ export async function initDb() {
     );
   `);
 
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_favorites (
+      id SERIAL PRIMARY KEY,
+      telegram_id BIGINT NOT NULL,
+      item_type VARCHAR(16) NOT NULL,
+      item_code VARCHAR(32) NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (telegram_id, item_type, item_code)
+    );
+  `);
+
   console.log('PostgreSQL tables verified/initialized');
   return true;
 }

@@ -8,7 +8,9 @@ export const mainMenuKeyboard = new InlineKeyboard()
   .text('🛫 Авиакомпании', 'menu:airlines')
   .row()
   .text('📊 Расход кредитов', 'menu:usage')
-  .text('🎫 Авиабилеты', 'menu:tickets');
+  .text('🎫 Авиабилеты', 'menu:tickets')
+  .row()
+  .text('👤 Мой кабинет', 'menu:cabinet');
 
 export const backToMainKeyboard = new InlineKeyboard()
   .text('🏠 В главное меню', 'menu:main');
@@ -86,18 +88,28 @@ export const pilgrimTripTypeKeyboard = new InlineKeyboard()
   .row()
   .text('❌ Отмена', 'menu:main');
 
-export function airportResultKeyboard(code, isFull = false) {
+export function airportResultKeyboard(code, isFull = false, isFavorite = false) {
   const kb = new InlineKeyboard();
   if (!isFull) {
     kb.text('📑 Полная информация + ВПП', `quick:airport_full:${code}`).row();
   }
+  if (isFavorite) {
+    kb.text('✅ В избранном (удалить)', `fav:rem:airport:${code}`).row();
+  } else {
+    kb.text('⭐ В избранное', `fav:add:airport:${code}`).row();
+  }
   return kb.text('🏠 В главное меню', 'menu:main');
 }
 
-export function flightSummaryResultKeyboard(flightCode, fr24Id, destIcao) {
+export function flightSummaryResultKeyboard(flightCode, fr24Id, destIcao, isFavorite = false) {
   const kb = new InlineKeyboard();
   if (flightCode && flightCode !== 'N/A') {
     kb.text('📡 Где он сейчас? (Live)', `quick:live:${flightCode}`).row();
+    if (isFavorite) {
+      kb.text('✅ В избранном (удалить)', `fav:rem:flight:${flightCode}`).row();
+    } else {
+      kb.text('⭐ В избранное', `fav:add:flight:${flightCode}`).row();
+    }
   }
   if (fr24Id) {
     kb.text('🗺 Трек полёта', `quick:track:${fr24Id}`).row();
@@ -113,4 +125,20 @@ export function nearbyCountResultKeyboard(bounds) {
     .text('✈️ Показать первые 5 бортов', `quick:live_bounds:${bounds}`)
     .row()
     .text('🏠 В главное меню', 'menu:main');
+}
+
+export function buildCabinetKeyboard(favorites = []) {
+  const kb = new InlineKeyboard();
+  for (const fav of favorites) {
+    const icon = fav.item_type === 'flight' ? '✈️' : '🏢';
+    const checkAction = fav.item_type === 'flight'
+      ? `quick:live:${fav.item_code}`
+      : `quick:airport:${fav.item_code}`;
+    kb.text(`${icon} ${fav.item_code}`, checkAction)
+      .text('🗑', `fav:del_id:${fav.id}`)
+      .row();
+  }
+  kb.text('🔄 Обновить', 'menu:cabinet')
+    .text('🏠 В главное меню', 'menu:main');
+  return kb;
 }

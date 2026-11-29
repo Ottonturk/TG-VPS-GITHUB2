@@ -2,6 +2,7 @@ import { backendClient } from './backendClient.js';
 import {
   airportResultKeyboard,
   backToMainKeyboard,
+  buildCabinetKeyboard,
   flightSummaryResultKeyboard,
   nearbyCountResultKeyboard,
   usageKeyboard
@@ -9,6 +10,7 @@ import {
 
 export function formatApiError(err, notFoundText) {
   if (err.status === 404) return notFoundText;
+  if (err.status === 403) return 'У нас пока что нет доступа сюда. Но скоро будет :)';
   if (err.status === 402) return 'Исчерпан лимит кредитов Flightradar24 API.';
   if (err.status === 400) return `Некорректный параметр запроса: ${err.details || err.message}`;
   return `Ошибка API (${err.status || 500}): ${err.message}`;
@@ -20,7 +22,7 @@ export async function sendAirportLight(ctx, code) {
     const lookupCode = a.icao || a.iata || code.toUpperCase();
     await ctx.reply(
       `🏢 Аэропорт: ${a.name}\nIATA: ${a.iata || '—'} | ICAO: ${a.icao || '—'}`,
-      { reply_markup: airportResultKeyboard(lookupCode, false) }
+      { reply_markup: airportResultKeyboard(lookupCode, false, false) }
     );
   } catch (err) {
     await ctx.reply(formatApiError(err, `Аэропорт «${code.toUpperCase()}» не найден.`), {
@@ -38,7 +40,7 @@ export async function sendAirportFull(ctx, code) {
       `Координаты: ${a.lat}, ${a.lon} (высота ${a.elevationFeet ?? '—'} ft)`,
       `Часовой пояс: ${a.timezone || '—'} | ВПП: ${a.runwaysCount}`
     ].join('\n');
-    await ctx.reply(text, { reply_markup: airportResultKeyboard(code.toUpperCase(), true) });
+    await ctx.reply(text, { reply_markup: airportResultKeyboard(code.toUpperCase(), true, false) });
   } catch (err) {
     await ctx.reply(formatApiError(err, `Аэропорт «${code.toUpperCase()}» не найден.`), {
       reply_markup: backToMainKeyboard
@@ -69,7 +71,7 @@ export async function sendFlightSummary(ctx, flight) {
         reply_markup: backToMainKeyboard
       });
     }
-    const first = res.summaries[0];
+    const first = res.summaries;
     const lines = res.summaries.map(
       (s) =>
         `✈️ ${s.flight} (${s.callsign}, борт ${s.aircraftType} ${s.registration}):\n` +
@@ -78,7 +80,7 @@ export async function sendFlightSummary(ctx, flight) {
         `ID рейса: ${s.fr24Id}`
     );
     await ctx.reply(`Найдено рейсов (${res.count}):\n\n${lines.join('\n\n')}`, {
-      reply_markup: flightSummaryResultKeyboard(first.flight, first.fr24Id, first.destinationIcao)
+      reply_markup: flightSummaryResultKeyboard(first.flight, first.fr24Id, first.destinationIcao, false)
     });
   } catch (err) {
     await ctx.reply(formatApiError(err, `Рейс «${cleanFlight}» не найден.`), {
@@ -196,6 +198,58 @@ export async function sendUsageReport(ctx, editMode = false) {
   }
 }
 
+export async function sendUserCabinet(ctx, editMode = false) {
+  const userId = ctx.from?.id;
+  if (!userId) {
+    return ctx.reply('Не удалось определить ваш Telegram ID.', { reply_markup: backToMainKeyboard });
+  }
+
+  try {
+    const profile = await backendClient.getUserProfile(userId);
+    const favs = profile.favorites || [];
+    const reqs = profile.pilgrimRequests || [];
+
+    const favText = favs.length
+      ? `⭐ Избранное (${favs.length}/15):\nНажмите на код для быстрой проверки или 🗑 для удаления.`
+      : '⭐ Избранное пока пусто.\nДобавляйте рейсы и аэропорты кнопкой «⭐ В избранное» под карточками поиска!';
+
+    const reqLines = reqs.length
+      ? reqs
+          .map((r) => {
+            const dates =
+              r.trip_type === 'round_trip'
+                ? `${r.date_depart} ⇄ ${r.date_return || '—'}`
+                : `${r.date_depart}`;
+            return `• ${r.origin} ➔ ${r.destination} (${dates}, ${r.passengers} пасс.)`;
+          })
+          .join('\n')
+      : '• Заявок пока нет';
+
+    const text = [
+      `👤 Мой кабинет`,
+      '',
+      favText,
+      '',
+      `🧭 Мои последние заявки Pilgrim:`,
+      reqLines
+    ].join('\n');
+
+    const kb = buildCabinetKeyboard(favs);
+    if (editMode) {
+      await ctx.editMessageText(text, { reply_markup: kb });
+    } else {
+      await ctx.reply(text, { reply_markup: kb });
+    }
+  } catch (err) {
+    const msg = formatApiError(err, 'Не удалось загрузить профиль.');
+    if (editMode) {
+      await ctx.editMessageText(msg, { reply_markup: backToMainKeyboard });
+    } else {
+      await ctx.reply(msg, { reply_markup: backToMainKeyboard });
+    }
+  }
+}
+
 export async function sendAdminStats(ctx) {
   try {
     const stats = await backendClient.getTicketStats();
@@ -227,11 +281,11 @@ export async function sendAdminStats(ctx) {
       requestsLines
     ].join('\n');
 
-    await ctx.reply(message, { reply_markup: backToMainKeyboard });
-  } catch (err) {
-    await ctx.reply(formatApiError(err, 'Не удалось загрузить статистику.'), {
-      reply_markup: backToMainKeyboard
-    });
-  }
+await ctx.reply(message, { reply_markup: backToMainKeyboard });
+} catch (err) {
+await ctx.reply(formatApiError(err, 'Не удалось загрузить статистику.'), {
+reply_markup: backToMainKeyboard
+});
+}
 }
 

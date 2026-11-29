@@ -2,10 +2,12 @@ import { Bot, session } from 'grammy';
 import { backendClient } from './backendClient.js';
 import {
   airlinesSubmenuKeyboard,
+  airportResultKeyboard,
   airportsSubmenuKeyboard,
   backHomeResultKeyboard,
   buildTicketsMenuKeyboard,
   cancelKeyboard,
+  flightSummaryResultKeyboard,
   flightsSubmenuKeyboard,
   mainMenuKeyboard,
   nearbySubmenuKeyboard,
@@ -21,7 +23,8 @@ import {
   sendLiveByBounds,
   sendLiveByFlight,
   sendLiveCount,
-  sendUsageReport
+  sendUsageReport,
+  sendUserCabinet
 } from './handlers.js';
 
 const token = process.env.TELEGRAM_BOT_TOKEN;
@@ -39,17 +42,16 @@ if (!token || token === 'your_token_here') {
 } else {
   const bot = new Bot(token);
 
-  // Подключаем сессии для пошаговых диалогов и черновиков заявок
   bot.use(
     session({
       initial: () => ({ step: 'IDLE', ticketDraft: null })
     })
   );
 
-  // Регистрируем постоянную кнопку "≡ Меню" слева от поля ввода
   bot.api
     .setMyCommands([
       { command: 'start', description: 'Главное меню' },
+      { command: 'cabinet', description: 'Мой кабинет и избранное' },
       { command: 'help', description: 'Справка по командам' },
       { command: 'usage', description: 'Расход кредитов API' }
     ])
@@ -72,11 +74,17 @@ if (!token || token === 'your_token_here') {
     }
   });
 
+  bot.command('cabinet', async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await sendUserCabinet(ctx, false);
+  });
+
   bot.command('help', async (ctx) => {
     ctx.session.step = 'IDLE';
     ctx.session.ticketDraft = null;
     await ctx.reply(
       'Используйте интерактивные кнопки в /start или быстрые команды:\n' +
+        '/cabinet — мой кабинет и избранное\n' +
         '/airport ESSA — краткая инфо об аэропорте\n' +
         '/airport_full OMDB — подробная инфо об аэропорте\n' +
         '/airline AFL — инфо об авиакомпании\n' +
@@ -151,6 +159,12 @@ if (!token || token === 'your_token_here') {
     await ctx.editMessageText(MAIN_MENU_TEXT, { reply_markup: mainMenuKeyboard });
   });
 
+  bot.callbackQuery('menu:cabinet', async (ctx) => {
+    ctx.session.step = 'IDLE';
+    await ctx.answerCallbackQuery();
+    await sendUserCabinet(ctx, true);
+  });
+
   bot.callbackQuery('menu:flights', async (ctx) => {
     ctx.session.step = 'IDLE';
     await ctx.answerCallbackQuery();
@@ -194,6 +208,51 @@ if (!token || token === 'your_token_here') {
     await sendUsageReport(ctx, true);
   });
 
+  // --- Управление Избранным (кнопка-переключатель под карточкой + удаление в кабинете) ---
+  bot.callbackQuery(/^fav:add:(flight|airport):(.+)$/, async (ctx) => {
+    const [, itemType, itemCode] = ctx.match;
+    const userId = ctx.from?.id;
+    try {
+      await backendClient.addFavorite(userId, itemType, itemCode);
+      await ctx.answerCallbackQuery('Добавлено в избранное ⭐');
+      const newKb =
+        itemType === 'airport'
+          ? airportResultKeyboard(itemCode, false, true)
+          : flightSummaryResultKeyboard(itemCode, null, null, true);
+      await ctx.editMessageReplyMarkup({ reply_markup: newKb });
+    } catch (err) {
+      await ctx.answerCallbackQuery({ text: err.message, show_alert: true });
+    }
+  });
+
+  bot.callbackQuery(/^fav:rem:(flight|airport):(.+)$/, async (ctx) => {
+    const [, itemType, itemCode] = ctx.match;
+    const userId = ctx.from?.id;
+    try {
+      await backendClient.removeFavoriteByCode(userId, itemType, itemCode);
+      await ctx.answerCallbackQuery('Удалено из избранного');
+      const newKb =
+        itemType === 'airport'
+          ? airportResultKeyboard(itemCode, false, false)
+          : flightSummaryResultKeyboard(itemCode, null, null, false);
+      await ctx.editMessageReplyMarkup({ reply_markup: newKb });
+    } catch (err) {
+      await ctx.answerCallbackQuery({ text: err.message, show_alert: true });
+    }
+  });
+
+  bot.callbackQuery(/^fav:del_id:(\d+)$/, async (ctx) => {
+    const favoriteId = ctx.match[1];
+    const userId = ctx.from?.id;
+    try {
+      await backendClient.removeFavoriteById(userId, favoriteId);
+      await ctx.answerCallbackQuery('Удалено из избранного 🗑');
+      await sendUserCabinet(ctx, true);
+    } catch (err) {
+      await ctx.answerCallbackQuery({ text: err.message, show_alert: true });
+    }
+  });
+
   // --- Раздел «Авиабилеты» (Aviasales, Trip.com, Яндекс Путешествия, Pilgrim) ---
   bot.callbackQuery('menu:tickets', async (ctx) => {
     ctx.session.step = 'IDLE';
@@ -227,64 +286,57 @@ if (!token || token === 'your_token_here') {
       telegramUsername: ctx.from?.username || null,
       tripType
     };
-    ctx.session.step = 'AWAITING_TICKET_ORIGIN';
-    await ctx.answerCallbackQuery();
-    await ctx.editMessageText('1️⃣ Введите город или аэропорт вылета («Откуда», например: Москва или MOW):', {
-      reply_markup: cancelKeyboard
-    });
-  });
-
-  // --- Переход в режим ожидания текстового ввода (сценарии FR24) ---
-  bot.callbackQuery('action:flight_summary', async (ctx) => {
-    ctx.session.step = 'AWAITING_FLIGHT_SUMMARY';
-    await ctx.answerCallbackQuery();
-    await ctx.editMessageText('🔍 Введите номер рейса (например, EK184 или SU100):', {
-      reply_markup: cancelKeyboard
-    });
-  });
-
-  bot.callbackQuery('action:flight_live', async (ctx) => {
-    ctx.session.step = 'AWAITING_FLIGHT_LIVE';
-    await ctx.answerCallbackQuery();
-    await ctx.editMessageText('📡 Введите номер рейса для поиска в воздухе (например, AF1463):', {
-      reply_markup: cancelKeyboard
-    });
-  });
-
-  bot.callbackQuery('action:flight_track', async (ctx) => {
-    ctx.session.step = 'AWAITING_TRACK_ID';
-    await ctx.answerCallbackQuery();
-    await ctx.editMessageText('🗺 Введите внутренний fr24_id рейса (например, 34242a02):', {
-      reply_markup: cancelKeyboard
-    });
-  });
-
-  bot.callbackQuery('action:airport_light', async (ctx) => {
-    ctx.session.step = 'AWAITING_AIRPORT_LIGHT';
-    await ctx.answerCallbackQuery();
-    await ctx.editMessageText('📋 Введите код аэропорта IATA или ICAO (например, ESSA или OMDB):', {
-      reply_markup: cancelKeyboard
-    });
-  });
-
-  bot.callbackQuery('action:airport_full', async (ctx) => {
-    ctx.session.step = 'AWAITING_AIRPORT_FULL';
-    await ctx.answerCallbackQuery();
-    await ctx.editMessageText('📑 Введите код аэропорта для полной карточки (например, OMDB):', {
-      reply_markup: cancelKeyboard
-    });
-  });
-
-  // --- Быстрые действия по нажатию на кнопки-примеры и связанные карточки ---
-  bot.callbackQuery(/^quick:airport:(.+)$/, async (ctx) => {
-    ctx.session.step = 'IDLE';
-    await ctx.answerCallbackQuery();
-    await sendAirportLight(ctx, ctx.match[1]);
-  });
-
-  bot.callbackQuery(/^quick:airport_full:(.+)$/, async (ctx) => {
-    ctx.session.step = 'IDLE';
-    await ctx.answerCallbackQuery();
+ctx.session.step = 'AWAITING_TICKET_ORIGIN';
+await ctx.answerCallbackQuery();
+await ctx.editMessageText('1️⃣ Введите город или аэропорт вылета («Откуда», например: Москва или MOW):', {
+reply_markup: cancelKeyboard
+});
+});
+// --- Переход в режим ожидания текстового ввода (сценарии FR24) ---
+bot.callbackQuery('action:flight_summary', async (ctx) => {
+ctx.session.step = 'AWAITING_FLIGHT_SUMMARY';
+await ctx.answerCallbackQuery();
+await ctx.editMessageText('🔍 Введите номер рейса (например, EK184 или SU100):', {
+reply_markup: cancelKeyboard
+});
+});
+bot.callbackQuery('action:flight_live', async (ctx) => {
+ctx.session.step = 'AWAITING_FLIGHT_LIVE';
+await ctx.answerCallbackQuery();
+await ctx.editMessageText('📡 Введите номер рейса для поиска в воздухе (например, AF1463):', {
+reply_markup: cancelKeyboard
+});
+});
+bot.callbackQuery('action:flight_track', async (ctx) => {
+ctx.session.step = 'AWAITING_TRACK_ID';
+await ctx.answerCallbackQuery();
+await ctx.editMessageText('🗺 Введите внутренний fr24_id рейса (например, 34242a02):', {
+reply_markup: cancelKeyboard
+});
+});
+bot.callbackQuery('action:airport_light', async (ctx) => {
+ctx.session.step = 'AWAITING_AIRPORT_LIGHT';
+await ctx.answerCallbackQuery();
+await ctx.editMessageText('📋 Введите код аэропорта IATA или ICAO (например, ESSA или OMDB):', {
+reply_markup: cancelKeyboard
+});
+});
+bot.callbackQuery('action:airport_full', async (ctx) => {
+ctx.session.step = 'AWAITING_AIRPORT_FULL';
+await ctx.answerCallbackQuery();
+await ctx.editMessageText('📑 Введите код аэропорта для полной карточки (например, OMDB):', {
+reply_markup: cancelKeyboard
+});
+});
+// --- Быстрые действия по нажатию на кнопки-примеры и связанные карточки ---
+bot.callbackQuery(/^quick:airport:(.+)$/, async (ctx) => {
+ctx.session.step = 'IDLE';
+await ctx.answerCallbackQuery();
+await sendAirportLight(ctx, ctx.match[1]);
+});
+bot.callbackQuery(/^quick:airport_full:(.+)$/, async (ctx) => {
+ctx.session.step = 'IDLE';
+await ctx.answerCallbackQuery();
 await sendAirportFull(ctx, ctx.match[1]);
 });
 bot.callbackQuery(/^quick:airline:(.+)$/, async (ctx) => {
@@ -344,7 +396,6 @@ case 'AWAITING_AIRLINE_ICAO':
 return sendAirline(ctx, text);
 case 'AWAITING_BOUNDS_OR_LOCATION':
 return sendLiveCount(ctx, text);
-// Пошаговый сценарий Pilgrim
 case 'AWAITING_TICKET_ORIGIN':
 ctx.session.ticketDraft = { ...(ctx.session.ticketDraft || {}), origin: text };
 ctx.session.step = 'AWAITING_TICKET_DEST';
