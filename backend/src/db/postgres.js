@@ -45,9 +45,20 @@ export async function initDb() {
       telegram_id BIGINT NOT NULL,
       item_type VARCHAR(16) NOT NULL,
       item_code VARCHAR(32) NOT NULL,
+      notify_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      last_known_status VARCHAR(32),
+      last_checked_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (telegram_id, item_type, item_code)
     );
+  `);
+
+  // Безопасное добавление колонок для уже существующих таблиц
+  await pool.query(`
+    ALTER TABLE user_favorites
+      ADD COLUMN IF NOT EXISTS notify_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      ADD COLUMN IF NOT EXISTS last_known_status VARCHAR(32),
+      ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ;
   `);
 
   console.log('PostgreSQL tables verified/initialized');

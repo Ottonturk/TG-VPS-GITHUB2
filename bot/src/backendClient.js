@@ -56,5 +56,10 @@ export const backendClient = {
     fetchBackend(
       `/api/v1/users/${encodeURIComponent(telegramId)}/favorites/by-code/${encodeURIComponent(itemType)}/${encodeURIComponent(itemCode)}`,
       { method: 'DELETE' }
+    ),
+  toggleFavoriteNotify: (telegramId, favoriteId) =>
+    fetchBackend(
+      `/api/v1/users/${encodeURIComponent(telegramId)}/favorites/${encodeURIComponent(favoriteId)}/notify`,
+      { method: 'PATCH' }
     )
 };

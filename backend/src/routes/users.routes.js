@@ -16,7 +16,7 @@ router.get('/:telegramId/profile', async (req, res) => {
 
   try {
     const favRes = await pool.query(
-      `SELECT id, item_type, item_code, created_at
+      `SELECT id, item_type, item_code, notify_enabled, last_known_status, created_at
        FROM user_favorites
        WHERE telegram_id = $1
        ORDER BY id DESC
@@ -77,16 +77,49 @@ router.post('/:telegramId/favorites', async (req, res) => {
     }
 
     const result = await pool.query(
-      `INSERT INTO user_favorites (telegram_id, item_type, item_code)
-       VALUES ($1, $2, $3)
+      `INSERT INTO user_favorites (telegram_id, item_type, item_code, notify_enabled)
+       VALUES ($1, $2, $3, TRUE)
        ON CONFLICT (telegram_id, item_type, item_code) DO UPDATE SET item_code = EXCLUDED.item_code
-       RETURNING id, item_type, item_code`,
+       RETURNING id, item_type, item_code, notify_enabled`,
       [telegramId, cleanType, cleanCode]
     );
 
     res.status(201).json({ status: 'saved', favorite: result.rows[0] });
   } catch (err) {
     console.error('Failed to add favorite:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// PATCH /api/v1/users/:telegramId/favorites/:favoriteId/notify
+router.patch('/:telegramId/favorites/:favoriteId/notify', async (req, res) => {
+  if (!pool) {
+    return res.status(503).json({ error: 'Database is not configured' });
+  }
+
+  const telegramId = Number(req.params.telegramId);
+  const favoriteId = Number(req.params.favoriteId);
+
+  if (!Number.isFinite(telegramId) || !Number.isFinite(favoriteId)) {
+    return res.status(400).json({ error: 'Invalid ID parameters' });
+  }
+
+  try {
+    const result = await pool.query(
+      `UPDATE user_favorites
+       SET notify_enabled = NOT notify_enabled
+       WHERE id = $1 AND telegram_id = $2
+       RETURNING id, notify_enabled`,
+      [favoriteId, telegramId]
+    );
+
+    if (!result.rows.length) {
+      return res.status(404).json({ error: 'Favorite not found' });
+    }
+
+    res.json({ status: 'updated', notifyEnabled: result.rows[0].notify_enabled });
+  } catch (err) {
+    console.error('Failed to toggle favorite notify:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

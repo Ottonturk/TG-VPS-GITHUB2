@@ -130,15 +130,21 @@ export function nearbyCountResultKeyboard(bounds) {
 export function buildCabinetKeyboard(favorites = []) {
   const kb = new InlineKeyboard();
   for (const fav of favorites) {
-    const icon = fav.item_type === 'flight' ? '✈️' : '🏢';
-    const checkAction = fav.item_type === 'flight'
-      ? `quick:live:${fav.item_code}`
-      : `quick:airport:${fav.item_code}`;
-    kb.text(`${icon} ${fav.item_code}`, checkAction)
-      .text('🗑', `fav:del_id:${fav.id}`)
-      .row();
+    const isFlight = fav.item_type === 'flight';
+    const icon = isFlight ? '✈️' : '🏢';
+    const checkAction = isFlight
+      ? 'quick:live:' + fav.item_code
+      : 'quick:airport:' + fav.item_code;
+
+    kb.text(icon + ' ' + fav.item_code, checkAction);
+    if (isFlight) {
+      const bell = fav.notify_enabled ? '🔔' : '🔕';
+      kb.text(bell, 'fav:notify:' + fav.id);
+    }
+    kb.text('🗑', 'fav:del_id:' + fav.id).row();
   }
   kb.text('🔄 Обновить', 'menu:cabinet')
     .text('🏠 В главное меню', 'menu:main');
   return kb;
 }
+
