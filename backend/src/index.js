@@ -2,6 +2,7 @@ import express from 'express';
 import { config } from './config/env.js';
 import { initDb } from './db/postgres.js';
 import { startFlightNotifier } from './workers/flightNotifier.js';
+import { flightsRateLimiter } from './middleware/rateLimiter.js';
 import flightsRouter from './routes/flights.routes.js';
 import ticketsRouter from './routes/tickets.routes.js';
 import usersRouter from './routes/users.routes.js';
@@ -37,7 +38,7 @@ app.get('/api/v1/info', (req, res) => {
   });
 });
 
-app.use('/api/v1/flights', flightsRouter);
+app.use('/api/v1/flights', flightsRateLimiter, flightsRouter);
 app.use('/api/v1/tickets', ticketsRouter);
 app.use('/api/v1/users', usersRouter);
 
@@ -49,7 +50,7 @@ async function start() {
   }
 
   app.listen(config.port, '0.0.0.0', () => {
-    console.log(`Backend API listening on port ${config.port}`);
+    console.log('Backend API listening on port ' + config.port);
     if (dbConnected) {
       startFlightNotifier();
     }

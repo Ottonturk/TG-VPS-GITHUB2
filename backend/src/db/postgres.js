@@ -53,12 +53,20 @@ export async function initDb() {
     );
   `);
 
-  // Безопасное добавление колонок для уже существующих таблиц
   await pool.query(`
     ALTER TABLE user_favorites
       ADD COLUMN IF NOT EXISTS notify_enabled BOOLEAN NOT NULL DEFAULT TRUE,
       ADD COLUMN IF NOT EXISTS last_known_status VARCHAR(32),
       ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ;
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS user_daily_usage (
+      telegram_id BIGINT NOT NULL,
+      usage_date DATE NOT NULL DEFAULT CURRENT_DATE,
+      requests_count INT NOT NULL DEFAULT 0,
+      PRIMARY KEY (telegram_id, usage_date)
+    );
   `);
 
   console.log('PostgreSQL tables verified/initialized');
