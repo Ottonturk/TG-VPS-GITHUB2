@@ -3,6 +3,8 @@ const DEFAULT_FR24_URL = 'https://' + '://flightradar24.com' + '/api';
 export const config = {
   port: Number(process.env.PORT) || 3000,
   databaseUrl: process.env.DATABASE_URL || '',
+  telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
+  notifyIntervalMinutes: Number(process.env.NOTIFY_INTERVAL_MINUTES) || 20,
   fr24: {
     baseUrl: (process.env.FR24_API_BASE_URL || DEFAULT_FR24_URL).replace(/\/$/, ''),
     token: process.env.FR24_API_TOKEN || '',

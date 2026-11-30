@@ -253,6 +253,18 @@ if (!token || token === 'your_token_here') {
     }
   });
 
+  bot.callbackQuery(/^fav:notify:(\d+)$/, async (ctx) => {
+    const favoriteId = ctx.match[1];
+    const userId = ctx.from?.id;
+    try {
+      const res = await backendClient.toggleFavoriteNotify(userId, favoriteId);
+      await ctx.answerCallbackQuery(res.notifyEnabled ? 'Уведомления включены 🔔' : 'Уведомления выключены 🔕');
+      await sendUserCabinet(ctx, true);
+    } catch (err) {
+      await ctx.answerCallbackQuery({ text: err.message, show_alert: true });
+    }
+  });
+
   // --- Раздел «Авиабилеты» (Aviasales, Trip.com, Яндекс Путешествия, Pilgrim) ---
   bot.callbackQuery('menu:tickets', async (ctx) => {
     ctx.session.step = 'IDLE';
