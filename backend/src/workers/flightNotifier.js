@@ -6,7 +6,8 @@ async function sendTelegramMessage(chatId, text) {
   const token = config.telegramBotToken;
   if (!token || token === 'your_token_here') return;
 
-  const url = 'https://telegram.org' + token + '/sendMessage';
+  const url = 'https://api.' + 'telegram.org' + '/bot' + token + '/sendMessage';
+
   try {
     const res = await fetch(url, {
       method: 'POST',
