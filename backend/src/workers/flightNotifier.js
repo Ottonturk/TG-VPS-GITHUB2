@@ -40,28 +40,21 @@ export async function checkFavoriteFlightsOnce() {
     const uniqueCodes = [...new Set(subs.map((s) => s.item_code.toUpperCase()))];
     console.log('[FlightNotifier] Checking flights: ' + uniqueCodes.join(', '));
 
-    const chunks = [];
-    for (let i = 0; i < uniqueCodes.length; i += 15) {
-      chunks.push(uniqueCodes.slice(i, i + 15));
-    }
-
+    // Проверяем каждый уникальный код рейса напрямую через параметр flights,
+    // чтобы сам FR24 сопоставил IATA-номер рейса с ICAO-позывным
     const activeFlightsMap = new Map();
 
-    for (const chunk of chunks) {
+    for (const code of uniqueCodes) {
       try {
-        // Запрашиваем по номеру рейса (flights)
         const raw = await fr24Client.getLivePositionsLight({
-          flights: chunk.join(','),
-          limit: 30
+          flights: code,
+          limit: 5
         });
-        for (const item of raw.data || []) {
-          const flightNum = (item.flight || '').toUpperCase();
-          const callsign = (item.callsign || '').toUpperCase();
-          if (flightNum) activeFlightsMap.set(flightNum, item);
-          if (callsign) activeFlightsMap.set(callsign, item);
+        if (Array.isArray(raw.data) && raw.data.length > 0) {
+          activeFlightsMap.set(code, raw.data.at(0));
         }
       } catch (err) {
-        console.error('[FlightNotifier] FR24 batch error:', err.message);
+        console.error('[FlightNotifier] FR24 error for ' + code + ': ' + err.message);
       }
     }
 
@@ -81,8 +74,9 @@ export async function checkFavoriteFlightsOnce() {
         if (currentStatus === 'in_air') {
           const alt = liveItem.alt ? Math.round(liveItem.alt * 0.3048) : 0;
           const speed = liveItem.gspeed ? Math.round(liveItem.gspeed * 1.852) : 0;
+          const callsignInfo = liveItem.callsign ? ' (' + liveItem.callsign + ')' : '';
           const msg =
-            '🛫 Рейс ' + code + ' в воздухе!\n' +
+            '🛫 Рейс ' + code + callsignInfo + ' в воздухе!\n' +
             'Высота: ' + alt + ' м | Скорость: ' + speed + ' км/ч | Курс: ' + (liveItem.track ?? '—') + '°\n' +
             'Координаты: [' + liveItem.lat + ', ' + liveItem.lon + ']';
           await sendTelegramMessage(sub.telegram_id, msg);
