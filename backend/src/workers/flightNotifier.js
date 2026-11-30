@@ -7,7 +7,6 @@ async function sendTelegramMessage(chatId, text) {
   if (!token || token === 'your_token_here') return;
 
   const url = 'https://api.' + 'telegram.org' + '/bot' + token + '/sendMessage';
-
   try {
     const res = await fetch(url, {
       method: 'POST',
@@ -16,10 +15,10 @@ async function sendTelegramMessage(chatId, text) {
     });
     if (!res.ok) {
       const errBody = await res.text();
-      console.error(`Telegram notify failed for ${chatId}: ${res.status} ${errBody}`);
+      console.error('Telegram notify failed for ' + chatId + ': ' + res.status + ' ' + errBody);
     }
   } catch (err) {
-    console.error(`Telegram notify network error for ${chatId}:`, err.message);
+    console.error('Telegram notify network error for ' + chatId + ': ' + err.message);
   }
 }
 
@@ -38,10 +37,9 @@ export async function checkFavoriteFlightsOnce() {
     const subs = subsRes.rows;
     if (!subs.length) return;
 
-    // Собираем уникальные коды рейсов, чтобы сделать минимум запросов в FR24
     const uniqueCodes = [...new Set(subs.map((s) => s.item_code.toUpperCase()))];
+    console.log('[FlightNotifier] Checking flights: ' + uniqueCodes.join(', '));
 
-    // FR24 принимает до 15 рейсов в одном запросе через запятую
     const chunks = [];
     for (let i = 0; i < uniqueCodes.length; i += 15) {
       chunks.push(uniqueCodes.slice(i, i + 15));
@@ -51,24 +49,19 @@ export async function checkFavoriteFlightsOnce() {
 
     for (const chunk of chunks) {
       try {
+        // Запрашиваем по номеру рейса (flights)
         const raw = await fr24Client.getLivePositionsLight({
           flights: chunk.join(','),
           limit: 30
         });
         for (const item of raw.data || []) {
-          const codeKey = (item.flight || item.callsign || '').toUpperCase();
-          if (codeKey) {
-            activeFlightsMap.set(codeKey, item);
-          }
-          // Также сопоставим по запрошенному коду из чанка (если совпал callsign)
-          for (const reqCode of chunk) {
-            if (item.callsign && item.callsign.toUpperCase().startsWith(reqCode)) {
-              activeFlightsMap.set(reqCode, item);
-            }
-          }
+          const flightNum = (item.flight || '').toUpperCase();
+          const callsign = (item.callsign || '').toUpperCase();
+          if (flightNum) activeFlightsMap.set(flightNum, item);
+          if (callsign) activeFlightsMap.set(callsign, item);
         }
       } catch (err) {
-        console.error('Flight notifier FR24 batch error:', err.message);
+        console.error('[FlightNotifier] FR24 batch error:', err.message);
       }
     }
 
@@ -83,8 +76,8 @@ export async function checkFavoriteFlightsOnce() {
           'UPDATE user_favorites SET last_known_status = $1, last_checked_at = NOW() WHERE id = $2',
           [currentStatus, sub.id]
         );
+        console.log('[FlightNotifier] Status changed for ' + code + ': ' + prevStatus + ' -> ' + currentStatus);
 
-        // Уведомление о ВЗЛЁТЕ (стал in_air)
         if (currentStatus === 'in_air') {
           const alt = liveItem.alt ? Math.round(liveItem.alt * 0.3048) : 0;
           const speed = liveItem.gspeed ? Math.round(liveItem.gspeed * 1.852) : 0;
@@ -95,7 +88,6 @@ export async function checkFavoriteFlightsOnce() {
           await sendTelegramMessage(sub.telegram_id, msg);
         }
 
-        // Уведомление о ПОСАДКЕ (был in_air, теперь исчез с радара)
         if (prevStatus === 'in_air' && currentStatus === 'on_ground') {
           const msg = '🛬 Рейс ' + code + ' совершил посадку (или завершил полёт).';
           await sendTelegramMessage(sub.telegram_id, msg);
@@ -105,15 +97,14 @@ export async function checkFavoriteFlightsOnce() {
       }
     }
   } catch (err) {
-    console.error('Flight notifier worker error:', err.message);
+    console.error('[FlightNotifier] Worker error:', err.message);
   }
 }
 
 export function startFlightNotifier() {
   const intervalMs = config.notifyIntervalMinutes * 60 * 1000;
-  console.log(`Flight notifier scheduled every ${config.notifyIntervalMinutes} minutes`);
+  console.log('Flight notifier scheduled every ' + config.notifyIntervalMinutes + ' minutes');
 
-  // Первая проверка через 30 секунд после запуска сервера, далее каждые 20 минут
   setTimeout(() => {
     checkFavoriteFlightsOnce();
   }, 30 * 1000);
