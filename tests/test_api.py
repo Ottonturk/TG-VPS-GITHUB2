@@ -117,6 +117,20 @@ def test_backend_validation_and_health():
             assert False, "Expected HTTP 503"
         except urllib.error.HTTPError as e:
             assert e.code == 503
+
+        # 8. Проверяем защиту от флуда (16-й запрос в минуту с X-Telegram-User-Id -> 429)
+        for i in range(16):
+            req_rl = urllib.request.Request(
+                f"{base_url}/api/v1/flights/airports/WAW",
+                headers={"X-Telegram-User-Id": "999999"},
+            )
+            try:
+                urllib.request.urlopen(req_rl)
+            except urllib.error.HTTPError as e:
+                if i < 15:
+                    assert e.code == 503
+                else:
+                    assert e.code == 429    
     finally:
         if proc.poll() is None:
             proc.terminate()
