@@ -48,16 +48,10 @@ export async function initDb() {
       notify_enabled BOOLEAN NOT NULL DEFAULT TRUE,
       last_known_status VARCHAR(32),
       last_checked_at TIMESTAMPTZ,
+      missed_checks INT NOT NULL DEFAULT 0,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE (telegram_id, item_type, item_code)
     );
-  `);
-
-  await pool.query(`
-    ALTER TABLE user_favorites
-      ADD COLUMN IF NOT EXISTS notify_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-      ADD COLUMN IF NOT EXISTS last_known_status VARCHAR(32),
-      ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ;
   `);
 
   await pool.query(`
@@ -67,6 +61,14 @@ export async function initDb() {
       requests_count INT NOT NULL DEFAULT 0,
       PRIMARY KEY (telegram_id, usage_date)
     );
+  `);
+
+  await pool.query(`
+    ALTER TABLE user_favorites
+      ADD COLUMN IF NOT EXISTS notify_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+      ADD COLUMN IF NOT EXISTS last_known_status VARCHAR(32),
+      ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS missed_checks INT NOT NULL DEFAULT 0;
   `);
 
   console.log('PostgreSQL tables verified/initialized');
